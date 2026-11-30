@@ -602,6 +602,22 @@ btnClearAllImgs.addEventListener("click", () => {
 
 // 클립보드 붙여넣기 (Ctrl + V)
 window.addEventListener("paste", (e) => {
+  // ★ 입력 필드(API 키, 제목, 본문, 관련근거 등)나 설정/수정 모달에서는 전역 붙여넣기 가로채기 금지!
+  const targetEl = e.target || document.activeElement;
+  const tagName = targetEl?.tagName?.toUpperCase();
+  const isEditable =
+    tagName === "INPUT" ||
+    tagName === "TEXTAREA" ||
+    Boolean(targetEl?.isContentEditable) ||
+    Boolean(targetEl?.closest?.(".modal, .modal-overlay"));
+  const isModalOpen =
+    Boolean(settingsModal?.classList.contains("active")) ||
+    Boolean(document.getElementById("itemEditModal")?.style.display === "flex");
+
+  if (isEditable || isModalOpen) {
+    return;
+  }
+
   // 1) 다중 예산 모드일 때의 붙여넣기
   if (currentTopWorkflow === "multi") {
     const items = e.clipboardData?.items;
@@ -3107,7 +3123,7 @@ async function injectedFiller(title, body, items) {
         }
         const startRowIndex = existingFilledCount;
 
-        const liveBanner = createOrUpdateBanner(targetDoc, '🚀 [에듀파인 품의 도우미 v2.7.0] 품목 표 자동 행추가 및 셀 타이핑을 시작합니다...');
+        const liveBanner = createOrUpdateBanner(targetDoc, '🚀 [에듀파인 품의 도우미 v2.7.1] 품목 표 자동 행추가 및 셀 타이핑을 시작합니다...');
 
         for (let i = 0; i < items.length; i++) {
           const curItem = items[i];
@@ -4239,7 +4255,7 @@ async function executeInjection({
       return;
     }
 
-    const currentVer = chrome.runtime.getManifest()?.version || "2.7.0";
+    const currentVer = chrome.runtime.getManifest()?.version || "2.7.1";
     let msg = `[에듀파인 화면 입력 완료! (v${currentVer})]\n\n`;
 
     if (injectDraft) {
@@ -4401,7 +4417,7 @@ async function checkForAppUpdates() {
   }
 
   try {
-    const curVer = chrome.runtime.getManifest()?.version || "2.7.0";
+    const curVer = chrome.runtime.getManifest()?.version || "2.7.1";
     const { lastUpdateCheckTime, latestRemoteVer, lastDismissedUpdateVer } = await chrome.storage.local.get([
       "lastUpdateCheckTime", "latestRemoteVer", "lastDismissedUpdateVer"
     ]);
