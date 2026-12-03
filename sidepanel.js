@@ -697,6 +697,18 @@ dropzone.addEventListener("drop", (e) => {
   }
 });
 
+// 도움말·문의 (앱 도우미 챗봇 페이지를 새 탭으로 열기 — 클릭할 때만, 아무 데이터도 전달하지 않음)
+const HELPDESK_URL = "https://yerang-k.github.io/app-helpdesk/?app=yerang-k/edufine-draft-assistant";
+function openHelpdesk() {
+  if (chrome.tabs && chrome.tabs.create) {
+    chrome.tabs.create({ url: HELPDESK_URL });
+  } else {
+    window.open(HELPDESK_URL, "_blank", "noopener");
+  }
+}
+const btnHelpdesk = document.getElementById("btnHelpdesk");
+if (btnHelpdesk) btnHelpdesk.addEventListener("click", openHelpdesk);
+
 // 설정 모달
 btnSettings.addEventListener("click", () => settingsModal.classList.add("active"));
 btnCancelSettings.addEventListener("click", () => settingsModal.classList.remove("active"));
@@ -3123,7 +3135,7 @@ async function injectedFiller(title, body, items) {
         }
         const startRowIndex = existingFilledCount;
 
-        const liveBanner = createOrUpdateBanner(targetDoc, '🚀 [에듀파인 품의 도우미 v2.7.1] 품목 표 자동 행추가 및 셀 타이핑을 시작합니다...');
+        const liveBanner = createOrUpdateBanner(targetDoc, '🚀 [에듀파인 품의 도우미 v2.7.2] 품목 표 자동 행추가 및 셀 타이핑을 시작합니다...');
 
         for (let i = 0; i < items.length; i++) {
           const curItem = items[i];
@@ -4255,7 +4267,7 @@ async function executeInjection({
       return;
     }
 
-    const currentVer = chrome.runtime.getManifest()?.version || "2.7.1";
+    const currentVer = chrome.runtime.getManifest()?.version || "2.7.2";
     let msg = `[에듀파인 화면 입력 완료! (v${currentVer})]\n\n`;
 
     if (injectDraft) {
@@ -4417,7 +4429,7 @@ async function checkForAppUpdates() {
   }
 
   try {
-    const curVer = chrome.runtime.getManifest()?.version || "2.7.1";
+    const curVer = chrome.runtime.getManifest()?.version || "2.7.2";
     const { lastUpdateCheckTime, latestRemoteVer, lastDismissedUpdateVer } = await chrome.storage.local.get([
       "lastUpdateCheckTime", "latestRemoteVer", "lastDismissedUpdateVer"
     ]);

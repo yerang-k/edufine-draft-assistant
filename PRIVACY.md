@@ -1,6 +1,6 @@
 # 개인정보처리방침 (Privacy Policy)
 
-**최종 수정일:** 2026년 11월 10일  
+**최종 수정일:** 2026년 12월 3일  
 **적용 대상:** K-에듀파인 품의 도우미 (Edufine Draft Assistant)
 
 본 확장 프로그램은 사용자의 개인정보를 매우 소중하게 생각하며, 최소한의 기능 수행 목적 외에는 어떠한 개인정보도 무단 수집, 저장, 유출하지 않습니다.
@@ -34,6 +34,7 @@
 * **연동 서비스:** Google Gemini API (Google LLC)
 * **목적:** 장바구니 캡처 이미지 내 품목명, 규격, 수량, 가격 광학 분석 및 품의서 텍스트 생성
 * **구글 개인정보 보호정책:** [https://policies.google.com/privacy](https://policies.google.com/privacy)
+* **도움말·문의 링크:** 사이드 패널의 「도움말·문의」 버튼을 **사용자가 직접 누를 때에만** 앱 도우미 챗봇 페이지(`https://yerang-k.github.io/app-helpdesk/`)가 새 탭으로 열립니다. 이때 앱 식별용 이름 외에 API 키, 캡처 이미지, 품목·품의 내용 등 어떠한 데이터도 자동으로 전송되지 않으며, 버튼을 누르지 않으면 해당 페이지에 접속하지 않습니다.
 
 ---
 
@@ -59,7 +60,8 @@
 1. **No External Server:** We do not own, maintain, or transmit any user data to any external/third-party server.
 2. **Local Storage Only:** The Google Gemini API key entered by the user is stored strictly in the user's browser local storage (`chrome.storage.local`).
 3. **Data Usage:** Shopping cart images pasted by the user are sent directly to the official Google Gemini API endpoint solely for analyzing item names and prices to generate drafts.
-4. **Permissions:**
+4. **Help link:** The "도움말·문의" (Help) button opens the helpdesk chatbot page (`https://yerang-k.github.io/app-helpdesk/`) in a new tab only when the user clicks it. No API key, image, or draft data is sent automatically; only the app identifier is included in the link.
+5. **Permissions:**
    - `storage`: Storing API keys and user preferences locally.
    - `activeTab` / `scripting`: Auto-filling draft titles and item tables on the local K-Edufine page upon user request.
    - `sidePanel`: Displaying the draft generator assistant UI.
