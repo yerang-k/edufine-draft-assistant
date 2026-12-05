@@ -106,7 +106,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     ];
     for (const sel of textareaCandidates) {
       const el = document.querySelector(sel);
-      if (el && el.offsetParent !== null && !el.readOnly && !el.disabled && !isReqDate(el)) {
+      if (el && el.offsetParent !== null && !el.readOnly && !el.disabled && !isCalendarOrDateField(el)) {
         setNativeValue(el, body);
         bodyInjected = true;
         break;

@@ -1188,6 +1188,33 @@ function sanitizeSpec(raw) {
 }
 
 // 수량·단가 변경 시 전체 금액 합계, 기안문 본문('다. 소요예산: ...'), 엑셀 데이터 실시간 동기화!
+// 기안문 본문('다. 소요예산: 금...원 (금...원)', '라. 산출내역: ...') 줄을 현재 품목 기준으로 다시 만든다.
+// 본문을 직접 고친 경우에도 이 두 줄만 바꾸고 나머지 문장은 그대로 둔다.
+// 반환값: 두 줄 중 하나라도 찾아 갱신했으면 true
+function generateDraftText() {
+  if (!draftBody || !draftBody.value) return false;
+  const items = parsedItems || [];
+  const totalAmount = items.reduce((acc, it) => acc + (Math.max(1, parseInt(it.qty) || 1) * Math.max(0, parseInt(it.unitPrice) || 0)), 0);
+  const koreanWon = numberToKorean(totalAmount);
+  const updatedBudgetLine = `  다. 소요예산: 금${totalAmount.toLocaleString()}원 (금${koreanWon}원)`;
+
+  const budgetRe = /^\s*다\.\s*소요예산\s*:[\s\S]*?(?=\n\s*[라-하]\.|\n붙임|\n\n|$)/m;
+  const calcRe = /^\s*라\.\s*산출내역\s*:.*$/m;
+  const found = budgetRe.test(draftBody.value) || calcRe.test(draftBody.value);
+
+  draftBody.value = draftBody.value.replace(budgetRe, updatedBudgetLine);
+
+  // 라. 산출내역도 품목 수에 맞춰 실시간 갱신 (예: '무선 마이크 외 3건(품의명세서 참조)')
+  if (items.length > 0) {
+    const repItem = items[0]?.name || "물품";
+    const countText = items.length > 1
+      ? `${repItem} 외 ${items.length - 1}건(품의명세서 참조)`
+      : `${repItem}(품의명세서 참조)`;
+    draftBody.value = draftBody.value.replace(calcRe, `  라. 산출내역: ${countText}`);
+  }
+  return found;
+}
+
 function syncQuantityAndBudget() {
   let totalAmount = 0;
   const budgetGroups = {};
@@ -1227,28 +1254,8 @@ function syncQuantityAndBudget() {
     }
   }
 
-  // 기안문 본문('다. 소요예산: 금...원 (금...원)') 줄을 찾아 실시간 금액 및 한글 금액 자동 갱신!
-  if (draftBody && draftBody.value) {
-    const koreanWon = numberToKorean(totalAmount);
-    const updatedBudgetLine = `  다. 소요예산: 금${totalAmount.toLocaleString()}원 (금${koreanWon}원)`;
-
-    draftBody.value = draftBody.value.replace(
-      /^\s*다\.\s*소요예산\s*:[\s\S]*?(?=\n\s*[라-하]\.|\n붙임|\n\n|$)/m,
-      updatedBudgetLine
-    );
-
-    // 라. 산출내역도 품목 수에 맞춰 실시간 갱신 (예: '무선 마이크 외 3건(품의명세서 참조)')
-    if (parsedItems.length > 0) {
-      const repItem = parsedItems[0]?.name || "물품";
-      const countText = parsedItems.length > 1
-        ? `${repItem} 외 ${parsedItems.length - 1}건(품의명세서 참조)`
-        : `${repItem}(품의명세서 참조)`;
-      draftBody.value = draftBody.value.replace(
-        /^\s*라\.\s*산출내역\s*:.*$/m,
-        `  라. 산출내역: ${countText}`
-      );
-    }
-  }
+  // 기안문 본문의 '다. 소요예산'·'라. 산출내역' 줄을 현재 품목 기준으로 갱신
+  generateDraftText();
 
   // 사전 엑셀 데이터도 최신 수량/금액으로 즉시 갱신
   try {
@@ -1323,7 +1330,6 @@ function renderItemsUI() {
           parsedItems.splice(idx, 1);
           renderItemsUI();
           syncQuantityAndBudget();
-          generateDraftText();
           updateAnalyzeButtonState();
         });
       }
@@ -1415,7 +1421,6 @@ function renderItemsUI() {
         parsedItems.splice(idx, 1);
         renderItemsUI();
         syncQuantityAndBudget();
-        generateDraftText();
         updateAnalyzeButtonState();
       });
     }
@@ -1533,7 +1538,6 @@ if (btnSaveItemEdit) {
     } else {
       renderItemsUI();
       syncQuantityAndBudget();
-      generateDraftText();
     }
   });
 }
@@ -1555,7 +1559,6 @@ if (btnDeleteItemModal) {
     } else {
       renderItemsUI();
       syncQuantityAndBudget();
-      generateDraftText();
       updateAnalyzeButtonState();
     }
   });
@@ -1620,6 +1623,28 @@ if (btnQuickRoundUp100) {
 }
 if (btnItemsRoundUp100) {
   btnItemsRoundUp100.addEventListener("click", () => handleRoundUpFeedback(btnItemsRoundUp100));
+}
+
+// 「본문 금액/내역 새로고침」: 본문의 '다. 소요예산'·'라. 산출내역' 줄을 현재 품목 기준으로 다시 계산
+if (btnRegenDraftText) {
+  btnRegenDraftText.addEventListener("click", () => {
+    if (!parsedItems || parsedItems.length === 0) {
+      alert("새로고침할 품목이 없습니다. 먼저 AI 분석으로 품목을 만들어 주세요.");
+      return;
+    }
+    syncQuantityAndBudget();
+    const found = generateDraftText();
+    if (!found) {
+      alert("본문에서 '다. 소요예산' 또는 '라. 산출내역' 줄을 찾지 못했습니다.\n본문에 이 줄이 있어야 금액과 내역을 다시 계산할 수 있습니다.");
+      return;
+    }
+    const labelSpan = btnRegenDraftText.querySelector("span");
+    if (labelSpan) {
+      const origText = labelSpan.textContent;
+      labelSpan.textContent = "✅ 본문 금액/내역 갱신 완료!";
+      setTimeout(() => { labelSpan.textContent = origText; }, 1600);
+    }
+  });
 }
 
 // 결과 렌더링 및 기안문 조립
@@ -3135,7 +3160,7 @@ async function injectedFiller(title, body, items) {
         }
         const startRowIndex = existingFilledCount;
 
-        const liveBanner = createOrUpdateBanner(targetDoc, '🚀 [에듀파인 품의 도우미 v2.7.2] 품목 표 자동 행추가 및 셀 타이핑을 시작합니다...');
+        const liveBanner = createOrUpdateBanner(targetDoc, '🚀 [에듀파인 품의 도우미 v2.7.3] 품목 표 자동 행추가 및 셀 타이핑을 시작합니다...');
 
         for (let i = 0; i < items.length; i++) {
           const curItem = items[i];
@@ -4267,7 +4292,7 @@ async function executeInjection({
       return;
     }
 
-    const currentVer = chrome.runtime.getManifest()?.version || "2.7.2";
+    const currentVer = chrome.runtime.getManifest()?.version || "2.7.3";
     let msg = `[에듀파인 화면 입력 완료! (v${currentVer})]\n\n`;
 
     if (injectDraft) {
@@ -4429,7 +4454,7 @@ async function checkForAppUpdates() {
   }
 
   try {
-    const curVer = chrome.runtime.getManifest()?.version || "2.7.2";
+    const curVer = chrome.runtime.getManifest()?.version || "2.7.3";
     const { lastUpdateCheckTime, latestRemoteVer, lastDismissedUpdateVer } = await chrome.storage.local.get([
       "lastUpdateCheckTime", "latestRemoteVer", "lastDismissedUpdateVer"
     ]);
