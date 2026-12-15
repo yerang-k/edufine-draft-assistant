@@ -2206,20 +2206,146 @@ async function injectedFiller(title, body, items) {
     };
   }
 
-  // 1. 활성 탭 화면에서 본문(개요) textarea 탐색 및 주입
+  // 화면상 실제로 눈으로 보이는 요소인지 정밀 판별 (숨겨진 MDI 탭·display:none·visibility:hidden·opacity:0 완벽 배제)
+  function isActuallyVisible(el) {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    if (rect.bottom < 0 || rect.right < 0) return false;
+    let cur = el;
+    while (cur && cur !== activeDoc.body && cur !== activeDoc.documentElement) {
+      try {
+        const st = activeWin.getComputedStyle(cur);
+        if (!st || st.display === 'none' || st.visibility === 'hidden' || st.visibility === 'collapse' || parseFloat(st.opacity) === 0) {
+          return false;
+        }
+      } catch(e) {}
+      cur = cur.parentElement;
+    }
+    return true;
+  }
+
+  // 품의등록 상단 입력 영역(제목/개요)의 하한선 Y좌표 계산 (예산내역·품목내역 표 위쪽만 허용!)
+  const proposalAddBtn = findAddRowButton(activeDoc);
+  const proposalItemGrid = activeDoc.querySelector('[id*="grdPrdlstDtl"]');
+  const upperFormBottomY = (() => {
+    const candidates = [];
+    if (proposalAddBtn?.clickable) candidates.push(proposalAddBtn.clickable.getBoundingClientRect().top);
+    if (proposalItemGrid) candidates.push(proposalItemGrid.getBoundingClientRect().top);
+    const budgetSec = Array.from(activeDoc.querySelectorAll('div, span, td, th')).find(el => {
+      if (el.children.length > 2) return false;
+      const t = (el.textContent || '').trim().replace(/\s+/g, '');
+      if (t !== '예산내역' && t !== '품목내역') return false;
+      const r = el.getBoundingClientRect();
+      return r.left >= 150 && r.width > 20 && r.width < 200 && r.height > 10 && r.height < 50 && isActuallyVisible(el);
+    });
+    if (budgetSec) candidates.push(budgetSec.getBoundingClientRect().top);
+    const valid = candidates.filter(y => y > 120);
+    return valid.length > 0 ? Math.min(...valid) : 99999;
+  })();
+
+  // 라벨 텍스트('*개요', '*제목' 등) 영역 탐색
+  function findVisibleLabelRect(exactTexts) {
+    const allEls = Array.from(activeDoc.querySelectorAll('div, span, label, td, th'));
+    const matches = [];
+    for (const el of allEls) {
+      if (el.children.length > 2) continue;
+      const t = (el.textContent || '').trim().replace(/\s+/g, '');
+      if (!exactTexts.includes(t)) continue;
+      if (!isActuallyVisible(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.left < 150 || r.width < 15 || r.width > 180 || r.height < 12 || r.height > 180) continue;
+      if (r.top >= upperFormBottomY) continue;
+      matches.push(r);
+    }
+    if (matches.length === 0) return null;
+    matches.sort((a, b) => a.top - b.top || (a.width * a.height) - (b.width * b.height));
+    return matches[0];
+  }
+
+  // 라벨 우측에 수평 정렬된 입력 요소 선택
+  function pickFieldRightOfLabel(candidates, lblRect, maxVertMargin = 28) {
+    if (!lblRect || !candidates.length) return null;
+    const lblMidY = (lblRect.top + lblRect.bottom) / 2;
+    const aligned = candidates.filter(el => {
+      const r = el.getBoundingClientRect();
+      return r.left >= lblRect.left + 10 &&
+             r.top <= lblRect.bottom + maxVertMargin &&
+             r.bottom >= lblRect.top - maxVertMargin;
+    });
+    if (aligned.length === 0) return null;
+    aligned.sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      const da = Math.abs((ra.top + ra.bottom) / 2 - lblMidY);
+      const db = Math.abs((rb.top + rb.bottom) / 2 - lblMidY);
+      return da - db || (ra.left - rb.left);
+    });
+    return aligned[0];
+  }
+
+  let nxBodyComp = null;
+  let nxTitleComp = null;
+
+  // 1. 활성 탭 화면에서 본문(개요) textarea 정밀 탐색 및 주입
   let foundTextarea = null;
   if (body) {
     try {
       const visibleTextareas = Array.from(activeDoc.querySelectorAll('textarea')).filter(ta => {
+        if (ta.disabled || ta.readOnly) return false;
+        if (!isActuallyVisible(ta)) return false;
         const rect = ta.getBoundingClientRect();
-        return rect.width > 50 && rect.height > 30 && !ta.disabled;
+        return rect.width > 100 && rect.height > 30 && rect.left >= 150;
       });
 
-      // 개요/내용/본문/sumry 관련 textarea 우선 탐색
-      foundTextarea = visibleTextareas.find(ta => {
-        const s = `${ta.id} ${ta.name} ${ta.title} ${ta.className}`.toLowerCase();
-        return s.includes('sumry') || s.includes('reqsumry') || s.includes('body') || s.includes('개요') || s.includes('내용');
-      }) || visibleTextareas[0];
+      // 품의등록 상단 영역(예산내역/품목내역 위쪽)에 위치한 textarea만 우선 후보로 제한
+      const upperTextareas = visibleTextareas.filter(ta => ta.getBoundingClientRect().top < upperFormBottomY);
+      const bodyCandidates = upperTextareas.length > 0 ? upperTextareas : visibleTextareas;
+
+      // 1순위: 화면에 보이는 '* 개요' / '개요' 라벨 바로 오른쪽의 textarea
+      const bodyLabelRect = findVisibleLabelRect(['*개요', '개요']);
+      if (bodyLabelRect) {
+        foundTextarea = pickFieldRightOfLabel(bodyCandidates, bodyLabelRect, 30);
+      }
+
+      // 2순위: '개요: (0 / 2000)Byte' 바이트 카운터 바로 위에 위치한 textarea
+      if (!foundTextarea && bodyCandidates.length > 0) {
+        const byteEl = Array.from(activeDoc.querySelectorAll('div, span')).find(el => {
+          if (el.children.length > 1) return false;
+          const t = (el.textContent || '').replace(/\s+/g, '');
+          return t.includes('개요:') && t.includes('Byte') && isActuallyVisible(el);
+        });
+        if (byteEl) {
+          const br = byteEl.getBoundingClientRect();
+          const aboveByte = bodyCandidates.filter(ta => {
+            const tr = ta.getBoundingClientRect();
+            return tr.bottom <= br.top + 35 && tr.bottom >= br.top - 120;
+          });
+          if (aboveByte.length > 0) {
+            aboveByte.sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width);
+            foundTextarea = aboveByte[0];
+          }
+        }
+      }
+
+      // 3순위: 상단 영역 내 개요/내용/본문/sumry/outln 관련 ID를 가진 textarea (비고·의견·메모 제외)
+      if (!foundTextarea && bodyCandidates.length > 0) {
+        foundTextarea = bodyCandidates.find(ta => {
+          const s = `${ta.id} ${ta.name} ${ta.title} ${ta.className}`.toLowerCase();
+          if (s.includes('bigo') || s.includes('memo') || s.includes('opin') || s.includes('비고') || s.includes('의견')) return false;
+          return s.includes('sumry') || s.includes('reqsumry') || s.includes('outln') || s.includes('cnslcn') || s.includes('reqcn') || s.includes('dcsncn') || s.includes('body') || s.includes('개요');
+        });
+      }
+
+      // 4순위: 상단 영역(upperTextareas)에 존재하는 가장 넓은(메인) textarea
+      if (!foundTextarea && upperTextareas.length > 0) {
+        const sorted = [...upperTextareas].sort((a, b) => {
+          const ra = a.getBoundingClientRect();
+          const rb = b.getBoundingClientRect();
+          return (rb.width * rb.height) - (ra.width * ra.height);
+        });
+        foundTextarea = sorted[0];
+      }
 
       if (foundTextarea) {
         foundTextarea.focus();
@@ -2229,6 +2355,7 @@ async function injectedFiller(title, body, items) {
         try {
           const nxTa = resolveNexacroComponent(activeWin, foundTextarea.id, foundTextarea);
           if (nxTa) {
+            nxBodyComp = nxTa;
             if (typeof nxTa.set_value === 'function') nxTa.set_value(body);
             if (typeof nxTa.on_update_value === 'function') nxTa.on_update_value(body);
             if (typeof nxTa.updateToDataset === 'function') nxTa.updateToDataset();
@@ -2243,8 +2370,9 @@ async function injectedFiller(title, body, items) {
       } else {
         // contenteditable 에디터 확인
         const visibleEdits = Array.from(activeDoc.querySelectorAll('body[contenteditable="true"], .dext_body, div[contenteditable="true"]')).filter(ed => {
+          if (!isActuallyVisible(ed)) return false;
           const rect = ed.getBoundingClientRect();
-          return rect.width > 50 && rect.height > 30;
+          return rect.width > 100 && rect.height > 30 && rect.left >= 150 && rect.top < upperFormBottomY;
         });
         if (visibleEdits.length > 0) {
           visibleEdits[0].innerHTML = body.replace(/\n/g, '<br>');
@@ -2257,39 +2385,48 @@ async function injectedFiller(title, body, items) {
     }
   }
 
-  // 2. 활성 탭 화면에서 제목(품의제목) input 탐색 및 주입
+  // 2. 활성 탭 화면에서 제목(품의제목) input 정밀 탐색 및 주입
   if (title) {
     try {
       const visibleInputs = Array.from(activeDoc.querySelectorAll('input')).filter(inp => {
-        const rect = inp.getBoundingClientRect();
         const type = (inp.type || 'text').toLowerCase();
-        return rect.width > 80 && rect.height > 15 &&
-               !['hidden', 'checkbox', 'radio', 'button', 'submit'].includes(type) &&
-               !inp.readOnly && !inp.disabled &&
-               !isCalendarOrDateField(inp);
+        if (['hidden', 'checkbox', 'radio', 'button', 'submit'].includes(type)) return false;
+        if (inp.readOnly || inp.disabled || isCalendarOrDateField(inp)) return false;
+        if (!isActuallyVisible(inp)) return false;
+        const rect = inp.getBoundingClientRect();
+        return rect.width > 100 && rect.height > 15 && rect.left >= 150 && rect.top < upperFormBottomY;
       });
 
       let titleInput = null;
 
-      // 1순위: 'titl', 'title', '제목' 관련 속성을 가진 input
-      titleInput = visibleInputs.find(inp => {
-        const s = `${inp.id} ${inp.name} ${inp.title} ${inp.className}`.toLowerCase();
-        return s.includes('titl') || s.includes('title') || s.includes('제목');
-      });
+      // 1순위: 화면에 보이는 '* 제목' / '제목' 라벨 바로 오른쪽의 input
+      const titleLabelRect = findVisibleLabelRect(['*제목', '제목']);
+      if (titleLabelRect) {
+        titleInput = pickFieldRightOfLabel(visibleInputs, titleLabelRect, 20);
+      }
 
-      // 2순위: textarea 바로 앞에 위치한 넓은 텍스트 input
-      if (!titleInput && foundTextarea && visibleInputs.length > 0) {
-        const beforeTa = visibleInputs.filter(inp => {
-          try {
-            return (inp.compareDocumentPosition(foundTextarea) & Node.DOCUMENT_POSITION_FOLLOWING);
-          } catch(e) { return true; }
+      // 2순위: 'titl', 'title', '제목' 관련 속성을 가진 input
+      if (!titleInput) {
+        titleInput = visibleInputs.find(inp => {
+          const s = `${inp.id} ${inp.name} ${inp.title} ${inp.className}`.toLowerCase();
+          return s.includes('titl') || s.includes('title') || s.includes('제목');
         });
-        if (beforeTa.length > 0) {
-          titleInput = beforeTa[beforeTa.length - 1];
+      }
+
+      // 3순위: foundTextarea 바로 위쪽에 위치한 넓은 텍스트 input
+      if (!titleInput && foundTextarea && visibleInputs.length > 0) {
+        const taTop = foundTextarea.getBoundingClientRect().top;
+        const aboveTa = visibleInputs.filter(inp => {
+          const r = inp.getBoundingClientRect();
+          return r.bottom <= taTop + 12 && taTop - r.bottom < 80;
+        });
+        if (aboveTa.length > 0) {
+          aboveTa.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom);
+          titleInput = aboveTa[0];
         }
       }
 
-      // 3순위: 후보 중 첫 번째
+      // 4순위: 후보 중 첫 번째
       if (!titleInput && visibleInputs.length > 0) {
         titleInput = visibleInputs[0];
       }
@@ -2302,6 +2439,7 @@ async function injectedFiller(title, body, items) {
         try {
           const nxTitl = resolveNexacroComponent(activeWin, titleInput.id, titleInput);
           if (nxTitl) {
+            nxTitleComp = nxTitl;
             if (typeof nxTitl.set_value === 'function') nxTitl.set_value(title);
             if (typeof nxTitl.on_update_value === 'function') nxTitl.on_update_value(title);
             if (typeof nxTitl.updateToDataset === 'function') nxTitl.updateToDataset();
@@ -2319,36 +2457,29 @@ async function injectedFiller(title, body, items) {
     }
   }
 
-  // 2-B. Nexacro 마스터 Dataset(dsMst/dsReqMst 등)에 제목과 개요 2차 직접 확정 주입
-  if (title || body) {
+  // 2-B. 현재 품의등록 폼(nxBodyComp/nxTitleComp 소속 폼)의 Dataset에만 안전하게 2차 확정 주입
+  // ★ 주의: app.mainframe 전체를 순회하면 다른 열린 탭의 Dataset까지 덮어쓰므로 현재 폼으로 엄격 제한!
+  if ((title || body) && (nxBodyComp || nxTitleComp)) {
     try {
-      const allComps = [];
-      const collectComps = (root) => {
-        if (!root) return;
-        if (root.components) {
-          for (let i = 0; i < root.components.length; i++) {
-            const c = root.components[i];
-            allComps.push(c);
-            collectComps(c.form || c);
-          }
-        }
-      };
-      if (activeWin.nexacro?.getApplication) {
-        const app = activeWin.nexacro.getApplication();
-        collectComps(app?.mainframe);
-      }
-      for (const comp of allComps) {
-        const dsList = [comp.dsMst, comp.dsReqMst, comp.dsMaster, comp.dsProposal, comp._binddataset].filter(Boolean);
-        for (const ds of dsList) {
-          if (ds && typeof ds.setColumn === 'function' && typeof ds.getRowCount === 'function' && ds.getRowCount() > 0) {
-            for (let c = 0; c < (ds.getColCount?.() || 0); c++) {
-              const colId = String(ds.getColID(c) || '').toLowerCase();
-              if (title && (colId === 'req_titl' || colId === 'titl' || colId === 'title')) {
-                try { ds.setColumn(0, ds.getColID(c), title); } catch(e) {}
-              }
-              if (body && (colId === 'req_sumry' || colId === 'sumry' || colId === 'req_cn' || colId === 'cn')) {
-                try { ds.setColumn(0, ds.getColID(c), body); } catch(e) {}
-              }
+      const formRoot = nxBodyComp?._refform || nxBodyComp?.parent || nxTitleComp?._refform || nxTitleComp?.parent;
+      const dsCandidates = [
+        nxBodyComp?._binddataset,
+        nxTitleComp?._binddataset,
+        formRoot?.dsMst,
+        formRoot?.dsReqMst,
+        formRoot?.dsMaster,
+        formRoot?.dsProposal
+      ].filter((ds, idx, arr) => ds && arr.indexOf(ds) === idx);
+
+      for (const ds of dsCandidates) {
+        if (ds && typeof ds.setColumn === 'function' && typeof ds.getRowCount === 'function' && ds.getRowCount() > 0) {
+          for (let c = 0; c < (ds.getColCount?.() || 0); c++) {
+            const colId = String(ds.getColID(c) || '').toLowerCase();
+            if (title && (colId === 'req_titl' || colId === 'titl' || colId === 'title')) {
+              try { ds.setColumn(0, ds.getColID(c), title); } catch(e) {}
+            }
+            if (body && (colId === 'req_sumry' || colId === 'sumry' || colId === 'req_cn' || colId === 'cn' || colId === 'outln')) {
+              try { ds.setColumn(0, ds.getColID(c), body); } catch(e) {}
             }
           }
         }
@@ -3160,7 +3291,7 @@ async function injectedFiller(title, body, items) {
         }
         const startRowIndex = existingFilledCount;
 
-        const liveBanner = createOrUpdateBanner(targetDoc, '🚀 [에듀파인 품의 도우미 v2.7.3] 품목 표 자동 행추가 및 셀 타이핑을 시작합니다...');
+        const liveBanner = createOrUpdateBanner(targetDoc, '🚀 [에듀파인 품의 도우미 v2.7.4] 품목 표 자동 행추가 및 셀 타이핑을 시작합니다...');
 
         for (let i = 0; i < items.length; i++) {
           const curItem = items[i];
@@ -4292,7 +4423,7 @@ async function executeInjection({
       return;
     }
 
-    const currentVer = chrome.runtime.getManifest()?.version || "2.7.3";
+    const currentVer = chrome.runtime.getManifest()?.version || "2.7.4";
     let msg = `[에듀파인 화면 입력 완료! (v${currentVer})]\n\n`;
 
     if (injectDraft) {
@@ -4454,7 +4585,7 @@ async function checkForAppUpdates() {
   }
 
   try {
-    const curVer = chrome.runtime.getManifest()?.version || "2.7.3";
+    const curVer = chrome.runtime.getManifest()?.version || "2.7.4";
     const { lastUpdateCheckTime, latestRemoteVer, lastDismissedUpdateVer } = await chrome.storage.local.get([
       "lastUpdateCheckTime", "latestRemoteVer", "lastDismissedUpdateVer"
     ]);
